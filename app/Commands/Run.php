@@ -291,6 +291,54 @@ class Run extends Command
 
         render($html);
 
+        // TTM summary table — exclude the current (incomplete) month
+        $completedBuckets = array_slice($buckets, 0, -1, true);
+        if (count($completedBuckets) >= 12) {
+            $last12 = array_slice($completedBuckets, -12, 12, true);
+            $currentTtm = array_sum($last12);
+
+            $windowSize = count($completedBuckets) >= 13 ? 13 : 12;
+            $window = array_slice($completedBuckets, -$windowSize, $windowSize, true);
+            $values = array_values($window);
+            $rates = [];
+            for ($i = 1; $i < count($values); $i++) {
+                if ($values[$i - 1] != 0.0) {
+                    $rates[] = ($values[$i] - $values[$i - 1]) / $values[$i - 1];
+                }
+            }
+            $avgMoM = count($rates) > 0 ? array_sum($rates) / count($rates) : 0.0;
+
+            $annualGrowth = pow(1 + $avgMoM, 12) - 1;
+            $projectedTtm = $currentTtm * (1 + $annualGrowth);
+
+            $summaryColor = $annualGrowth > 0 ? 'text-green-500' : ($annualGrowth < 0 ? 'text-red-500' : 'text-gray-500');
+            $growthStr = sprintf('%+.2f%% (avg MoM %+.2f%%)', $annualGrowth * 100, $avgMoM * 100);
+
+            $summaryHtml = '<table class="mt-1">
+                <thead>
+                    <tr>
+                        <th class="pr-2">TTM</th>
+                        <th class="pr-2">Value</th>
+                        <th class="pr-2">Projected growth</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td class="pr-2">Current TTM Revenue</td>
+                        <td class="pr-2">$' . number_format($currentTtm, 2, '.', '') . '</td>
+                        <td class="pr-2">—</td>
+                    </tr>
+                    <tr>
+                        <td class="pr-2">Projected TTM Revenue</td>
+                        <td class="pr-2">$' . number_format($projectedTtm, 2, '.', '') . '</td>
+                        <td class="pr-2"><span class="' . $summaryColor . '">' . $growthStr . '</span></td>
+                    </tr>
+                </tbody>
+            </table>';
+
+            render($summaryHtml);
+        }
+
         return self::SUCCESS;
     }
 

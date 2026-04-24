@@ -16,6 +16,7 @@ Download CSV with your apps payouts from your Shopify Partner Dashboard and put 
 
 -   Reverse transactions (refunds) are not handled yet.
 -   It uses Partner Share instead of Partner Sale to calculate revenue
+-   When the CSV spans 12+ months, the CLI prints a TTM summary: Current TTM Revenue and Projected TTM Revenue (average MoM growth annualized)
 
 ---
 
