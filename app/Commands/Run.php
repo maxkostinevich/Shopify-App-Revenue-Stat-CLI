@@ -103,6 +103,7 @@ class Run extends Command
         $buckets = []; // 'YYYY-MM' => float sum
         $monthlyApps = []; // 'YYYY-MM' => ['App Title' => float sum]
         $yearlyBuckets = []; // 'YYYY-MM' => float sum of yearly subscription revenue
+        $appBreakdown = []; // 'YYYY-MM' => ['App Title' => ['monthly' => [...], 'yearly' => [...], 'refund' => [...]]]
 
         while (($row = fgetcsv($handle)) !== false) {
             if (! is_array($row) || count($row) <= max($iChargeTime, $iPartnerShare, $iCategory)) {
@@ -160,6 +161,27 @@ class Run extends Command
                     $yearlyBuckets[$key] = 0.0;
                 }
                 $yearlyBuckets[$key] += $share;
+            }
+
+            $breakdownBucket = null;
+            if ($normalizedType === 'app sale - 30-day subscription') {
+                $breakdownBucket = 'monthly';
+            } elseif ($normalizedType === 'app sale - yearly subscription') {
+                $breakdownBucket = 'yearly';
+            } elseif ($normalizedType === 'app downgrade') {
+                $breakdownBucket = 'refund';
+            }
+
+            if ($breakdownBucket !== null) {
+                if (! isset($appBreakdown[$key][$appTitle])) {
+                    $appBreakdown[$key][$appTitle] = [
+                        'monthly' => ['count' => 0, 'sum' => 0.0],
+                        'yearly'  => ['count' => 0, 'sum' => 0.0],
+                        'refund'  => ['count' => 0, 'sum' => 0.0],
+                    ];
+                }
+                $appBreakdown[$key][$appTitle][$breakdownBucket]['count']++;
+                $appBreakdown[$key][$appTitle][$breakdownBucket]['sum'] += $share;
             }
         }
 
@@ -290,6 +312,77 @@ class Run extends Command
         $html .= '</tbody></table>';
 
         render($html);
+
+        // Per-app transaction breakdown table
+        if (! empty($appBreakdown)) {
+            ksort($appBreakdown, SORT_STRING);
+
+            $breakdownHtml = '<table class="mt-1">
+                <thead>
+                    <tr>
+                        <th class="pr-2">Month</th>
+                        <th class="pr-2">App</th>
+                        <th class="pr-2">Monthly subs</th>
+                        <th class="pr-2">Yearly subs</th>
+                        <th class="pr-2">Refunds</th>
+                    </tr>
+                </thead>
+                <tbody>';
+
+            foreach ($appBreakdown as $ym => $apps) {
+                $sortedApps = [];
+                foreach ($apps as $title => $data) {
+                    $sortedApps[] = ['title' => $title, 'data' => $data];
+                }
+                usort($sortedApps, function ($a, $b) {
+                    $totalA = $a['data']['monthly']['sum'] + $a['data']['yearly']['sum'] + $a['data']['refund']['sum'];
+                    $totalB = $b['data']['monthly']['sum'] + $b['data']['yearly']['sum'] + $b['data']['refund']['sum'];
+                    if ($totalB !== $totalA) {
+                        return $totalB <=> $totalA;
+                    }
+                    return strcasecmp($a['title'], $b['title']);
+                });
+
+                $firstRow = true;
+                foreach ($sortedApps as $entry) {
+                    $title = $entry['title'];
+                    $data = $entry['data'];
+                    $titleEsc = htmlspecialchars($title !== '' ? $title : '—', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                    $monthCell = $firstRow ? htmlspecialchars($ym, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') : '';
+
+                    $mc = $data['monthly']['count'];
+                    $ms = $data['monthly']['sum'];
+                    $monthlyCell = $mc > 0
+                        ? sprintf('%d ($%s)', $mc, number_format($ms, 2, '.', ''))
+                        : '0 ($0.00)';
+
+                    $yc = $data['yearly']['count'];
+                    $ys = $data['yearly']['sum'];
+                    $yearlyCell = $yc > 0
+                        ? sprintf('%d ($%s)', $yc, number_format($ys, 2, '.', ''))
+                        : '0 ($0.00)';
+
+                    $rc = $data['refund']['count'];
+                    $rs = $data['refund']['sum'];
+                    $refundCell = $rc > 0
+                        ? sprintf('%d (-$%s)', $rc, number_format(abs($rs), 2, '.', ''))
+                        : '0 ($0.00)';
+
+                    $breakdownHtml .= '<tr>'
+                        . '<td class="pr-2">' . $monthCell . '</td>'
+                        . '<td class="pr-2">' . $titleEsc . '</td>'
+                        . '<td class="pr-2">' . $monthlyCell . '</td>'
+                        . '<td class="pr-2">' . $yearlyCell . '</td>'
+                        . '<td class="pr-2">' . $refundCell . '</td>'
+                        . '</tr>';
+
+                    $firstRow = false;
+                }
+            }
+
+            $breakdownHtml .= '</tbody></table>';
+            render($breakdownHtml);
+        }
 
         // TTM summary table — exclude the current (incomplete) month
         $completedBuckets = array_slice($buckets, 0, -1, true);
